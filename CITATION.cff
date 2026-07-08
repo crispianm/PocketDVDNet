@@ -1,0 +1,34 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite the paper below."
+title: "PocketDVDNet: Realtime Video Denoising for Real Camera Noise"
+authors:
+  - family-names: Morris
+    given-names: Crispian
+  - family-names: Dexter
+    given-names: Imogen
+  - family-names: Zhang
+    given-names: Fan
+  - family-names: Bull
+    given-names: David R.
+  - family-names: Anantrasirichai
+    given-names: Nantheera
+repository-code: "https://github.com/crispianm/PocketDVDNet"
+license: GPL-3.0
+preferred-citation:
+  type: conference-paper
+  title: "PocketDVDNet: Realtime Video Denoising for Real Camera Noise"
+  authors:
+    - family-names: Morris
+      given-names: Crispian
+    - family-names: Dexter
+      given-names: Imogen
+    - family-names: Zhang
+      given-names: Fan
+    - family-names: Bull
+      given-names: David R.
+    - family-names: Anantrasirichai
+      given-names: Nantheera
+  conference:
+    name: "IEEE International Conference on Acoustics, Speech and Signal Processing (ICASSP)"
+  year: 2026
+  url: "https://arxiv.org/abs/2601.16780"

@@ -1,173 +1,141 @@
-# PocketDVDNet Paper Reproduction
+# PocketDVDNet
 
-This repository is a paper-only reproduction workflow for [PocketDVDNet: Realtime Video Denoising for Real Camera Noise](https://arxiv.org/html/2601.16780v1).
+**Realtime Video Denoising for Real Camera Noise** — official reproduction repository for the ICASSP 2026 paper ([arXiv:2601.16780](https://arxiv.org/abs/2601.16780)).
 
-The repo mirrors the paper stages directly:
+PocketDVDNet is a 0.64 M-parameter video denoiser distilled from a Shift-Net teacher under a physics-informed, multi-component camera noise model. It processes 5-frame temporal windows through two cascaded U-Net stages, needs **no noise map at inference**, and denoises 480p video at real-time rates on a consumer GPU.
 
-1. Prune `FastDVDNet` with `OBProxSG`
-2. Retrain a `Shift-Net` teacher on the realistic multi-component noise model
-3. Distill the final noise-map-free `PocketDVDNet`
-4. Evaluate the distilled checkpoint
+| | Params | DAVIS PSNR / SSIM | Set8 PSNR / SSIM | Speed (480p) |
+|---|---|---|---|---|
+| **PocketDVDNet** | **0.64 M** | **35.67 dB / 0.939** | **34.04 dB / 0.925** | **62 FPS** |
 
-## Setup
+Numbers measured with this repository (`stages/04_evaluate.py --fast`, representative noise seed 99, skimage SSIM) on an RTX 4090. They differ slightly from the paper tables, which used a legacy SSIM implementation; the evaluation here is the honest, reproducible protocol. Speed is the tiled full-frame path used by the evaluator; the live demo with FP16 is faster still.
 
-This repo uses `uv` only.
+## Installation
+
+Requires [uv](https://docs.astral.sh/uv/) and Python ≥ 3.10.
 
 ```bash
-uv run python scripts/bootstrap.py
+git clone https://github.com/crispianm/PocketDVDNet
+cd PocketDVDNet
+uv run python scripts/bootstrap.py   # uv sync + pinned Shift-Net checkout + config checks
 ```
 
-What bootstrap does:
+The Shift-Net teacher (external, pinned commit) is only needed for training stages 2–3. Inference and evaluation work straight after `uv sync`.
 
-- runs `uv sync`
-- clones a pinned `Shift-Net` commit into `external/Shift-Net`
-- installs that external dependency into the same environment
-- checks the paper configs for unresolved paths
-- warns early if required datasets or prior-stage artifacts are missing
+## Pretrained checkpoints
 
-Set `DATA_ROOT` before running the stages:
+| File | What it is | Where |
+|---|---|---|
+| `pocketdvdnet.pt` | Paper student checkpoint (v1.0), 7.8 MB | committed in `checkpoints/`, also on [Releases](https://github.com/crispianm/PocketDVDNet/releases) |
+| `pocketdvdnet_v1.1.pt` | v1.1 student, fine-tuned with the repaired pipeline | [Releases](https://github.com/crispianm/PocketDVDNet/releases) |
+| `shift-net_retrained.pth` | Shift-Net teacher retrained on the realistic noise model, 55 MB | [Releases](https://github.com/crispianm/PocketDVDNet/releases) or [Google Drive](https://drive.google.com/drive/folders/1Wdt6XGlgTEQQxAOoicfnk463ZP__ox1I?usp=drive_link) |
+
+Place downloads in `./checkpoints/`.
+
+## Denoise a video (or webcam)
+
+```bash
+uv run python scripts/live_video_inference.py --source 0                        # webcam
+uv run python scripts/live_video_inference.py --source input.mp4 \
+    --output-video denoised.mp4 --no-display                                    # file
+```
+
+The demo keeps a rolling 5-frame window and runs tiled center-frame inference, FP16 by default on CUDA. `--compile` enables `torch.compile` for extra throughput.
+
+## Evaluate
+
+Datasets are expected under `$DATA_ROOT` (see layout below).
 
 ```bash
 export DATA_ROOT=/absolute/path/to/data
+
+# Paper protocol: uniform-sampled noise, seed sweep 1..99 (slow, exact)
+uv run python stages/04_evaluate.py --config configs/paper/eval_downloaded_student.yaml
+uv run python stages/04_evaluate.py --config configs/paper/eval_downloaded_student_set8.yaml
+
+# Same protocol, representative seed 99 only (fast)
+uv run python stages/04_evaluate.py --config configs/paper/eval_downloaded_student.yaml --fast
+
+# CSV-driven realistic noise protocol
+uv run python stages/04_evaluate.py --config configs/paper/eval_downloaded_student_realistic.yaml
 ```
 
-Optional downloaded paper checkpoints:
+Each run writes `metrics.json` (PSNR, SSIM, FPS, parameter count) to its `output_dir`.
 
-```text
-./checkpoints/shift-net_retrained.pth
-./checkpoints/pocketdvdnet.pt
-```
+## Train from scratch
 
-Google Drive folder:
+The pipeline mirrors the paper's stages. Each stage validates its inputs before starting and writes `best.pt` / `summary.json` artifacts.
 
-- `https://drive.google.com/drive/folders/1Wdt6XGlgTEQQxAOoicfnk463ZP__ox1I?usp=drive_link`
+| Stage | Paper § | Command |
+|---|---|---|
+| 1. Prune FastDVDNet with OBProxSG | 2.1 | `uv run python stages/01_prune_fastdvdnet.py --config configs/paper/prune.yaml` |
+| 2. Retrain Shift-Net teacher on realistic noise | 2.3 | `uv run python stages/02_train_teacher.py --config configs/paper/teacher.yaml` |
+| 3. Distill PocketDVDNet | 2.4 | `uv run python stages/03_distill_pocketdvdnet.py --config configs/paper/distill.yaml` |
+| 4. Evaluate | 3 | `uv run python stages/04_evaluate.py --config configs/paper/eval.yaml` |
 
-These checkpoints are optional convenience artifacts:
+Shortcuts:
 
-- `shift-net_retrained.pth` lets you skip stage 2 and go straight to stage 3.
-- `pocketdvdnet.pt` lets you skip stage 3 and run evaluation directly.
-- the paper-first path still retrains the Shift-Net teacher from scratch in stage 2.
+- Skip stage 2 with the downloaded teacher: `--config configs/paper/distill_from_downloaded_teacher.yaml`
+- Fine-tune from a released checkpoint (`student_init` in the config): `--config configs/paper/finetune.yaml`
+- Stage 1's output recipe (`pocketdvdnet_recipe.json`) is the contract between pruning and distillation; the published recipe is committed at `configs/paper/pocketdvdnet_recipe.json`.
 
-Expected dataset layout:
+Distillation noise: `noise_protocol: legacy_uniform` (default; what the published checkpoint was trained with) samples the five noise components uniformly per iteration. `csv_realistic` samples parameter rows from `dataloaders/predicted_labels.csv` instead.
+
+### Dataset layout
 
 ```text
 $DATA_ROOT/
-├── train/
-│   ├── sequence_000/
-│   │   ├── 00000.png
-│   │   ├── 00001.png
-│   │   └── ...
-│   └── ...
-├── DAVIS_val/
-│   ├── aerial/
-│   │   ├── 00000.png
-│   │   ├── 00001.png
-│   │   └── ...
-│   └── ...
+├── train/          # clean training sequences (paper: BVI-AOM + DAVIS train frames)
+│   └── <sequence>/00000.png ...
+├── DAVIS_val/      # DAVIS validation sequences
+│   └── <sequence>/00000.jpg ...
 └── Set8/
-    ├── snowboard/
-    │   ├── 00000.png
-    │   ├── 00001.png
-    │   └── ...
-    └── ...
+    └── <sequence>/00000.png ...
 ```
 
-Validation rules:
+- DAVIS: <https://davischallenge.org/> · Set8: from the [FastDVDNet repo](https://github.com/m-tassano/fastdvdnet) · BVI-AOM: <https://fan-aaron-zhang.github.io/BVI-AOM/>
 
-- training data must be clean frame sequences only
-- validation sequences must contain image files directly inside each sequence directory
-- all configs use repo-relative output paths and `${DATA_ROOT}` for datasets
-- every stage validates its required inputs before training starts
+## Using the model in your own project
 
-## Evaluation Presets
+```python
+import torch
+from models import PocketDVDNet, load_pocketdvdnet_checkpoint
 
-Paper-default evaluation commands:
+model = PocketDVDNet()                      # published recipe, 643k params
+load_pocketdvdnet_checkpoint(model, "checkpoints/pocketdvdnet.pt")
+model.eval()
 
-```bash
-uv run python stages/04_evaluate.py --config configs/paper/eval.yaml
-uv run python stages/04_evaluate.py --config configs/paper/eval_set8.yaml
-uv run python stages/04_evaluate.py --config configs/paper/eval_downloaded_student.yaml
-uv run python stages/04_evaluate.py --config configs/paper/eval_downloaded_student_set8.yaml
+# x: [B, 15, H, W] — five RGB frames packed on the channel axis, values in [0, 1]
+denoised_center_frame = model(x)            # [B, 3, H, W]
 ```
 
-These configs use the legacy paper-style seed sweep (`1..99`) by default. Use `--fast` to run the same paper protocol with the representative seed `99` only:
+For whole sequences use `workflow.inference.denoise_sequence` (sliding temporal window + tiling), which is what the evaluator and live demo use.
 
-```bash
-uv run python stages/04_evaluate.py --config configs/paper/eval_downloaded_student_set8.yaml --fast
+## Repository map
+
+```text
+models/         PocketDVDNet + FastDVDNet definitions, Shift-Net teacher wrapper
+dataloaders/    training/validation datasets and the two noise models
+workflow/       stage implementations (prune / teacher / distill / evaluate)
+stages/         thin CLI entry points for the four stages
+configs/paper/  committed configs reproducing the paper
+scripts/        bootstrap, live demo, smoke tests
+train_method/   OBProxSG sparsity-inducing optimizer
 ```
 
-Realistic CSV-driven evaluation remains available explicitly:
+Maintainer smoke checks: `uv run python scripts/verify_smoke.py --mode stages` (tiny end-to-end run) and `--mode checkpoints` (downloaded-checkpoint loading + eval).
 
-```bash
-uv run python stages/04_evaluate.py --config configs/paper/eval_realistic.yaml
-uv run python stages/04_evaluate.py --config configs/paper/eval_downloaded_student_realistic.yaml
-uv run python stages/04_evaluate.py --config configs/paper/eval_set8_realistic.yaml
-uv run python stages/04_evaluate.py --config configs/paper/eval_downloaded_student_set8_realistic.yaml
+## Citation
+
+```bibtex
+@inproceedings{morris2026pocketdvdnet,
+  title     = {PocketDVDNet: Realtime Video Denoising for Real Camera Noise},
+  author    = {Morris, Crispian and Dexter, Imogen and Zhang, Fan and Bull, David R. and Anantrasirichai, Nantheera},
+  booktitle = {IEEE International Conference on Acoustics, Speech and Signal Processing (ICASSP)},
+  year      = {2026}
+}
 ```
 
-## Live Demo
+## License and acknowledgements
 
-Run the live/video demo with the published recipe and checkpoint:
-
-```bash
-uv run python scripts/live_video_inference.py --source 0
-uv run python scripts/live_video_inference.py --source /path/to/video.mp4 --output-video artifacts/live/demo.mp4
-```
-
-The demo uses the current repo loader, a rolling 5-frame window, and tiled center-frame inference. CUDA is used automatically when available, with FP16 enabled by default on GPU for the fastest high-quality path.
-
-## Stages
-
-| Stage | Paper section | Command | Input artifact | Output artifact |
-| --- | --- | --- | --- | --- |
-| 1 | 2.1 Model Pruning | `uv run python stages/01_prune_fastdvdnet.py --config configs/paper/prune.yaml` | clean train set + DAVIS validation set | `artifacts/prune/best.pt`, `artifacts/prune/pocketdvdnet_recipe.json`, `artifacts/prune/summary.json` |
-| 2 | 2.3 Multi-Component Noise + teacher preparation for 2.4 | `uv run python stages/02_train_teacher.py --config configs/paper/teacher.yaml` | clean train/val data + external `Shift-Net` | `artifacts/teacher/best.pt`, `artifacts/teacher/summary.json` |
-| 3 | 2.4 Knowledge Distillation | `uv run python stages/03_distill_pocketdvdnet.py --config configs/paper/distill.yaml` | stage 1 recipe + stage 2 teacher checkpoint | `artifacts/distill/best.pt`, `artifacts/distill/summary.json` |
-| 4 | 3 Results and Discussion | `uv run python stages/04_evaluate.py --config configs/paper/eval.yaml` | stage 1 recipe + stage 3 distilled checkpoint + DAVIS validation set | `artifacts/eval/metrics.json` |
-
-Optional downloaded-checkpoint commands:
-
-- `uv run python stages/03_distill_pocketdvdnet.py --config configs/paper/distill_from_downloaded_teacher.yaml`
-- `uv run python stages/04_evaluate.py --config configs/paper/eval_downloaded_student.yaml`
-- `uv run python stages/04_evaluate.py --config configs/paper/eval_downloaded_student.yaml --fast`
-- `uv run python stages/04_evaluate.py --config configs/paper/eval_downloaded_student_realistic.yaml`
-- `uv run python scripts/live_video_inference.py --source 0`
-
-Optional maintainer smoke checks:
-
-- `uv run python scripts/verify_smoke.py --mode stages`
-- `uv run python scripts/verify_smoke.py --mode checkpoints --checkpoint-dir checkpoints`
-
-## Exact Outputs
-
-Stage 1 writes:
-
-- `artifacts/prune/latest.pt`
-- `artifacts/prune/best.pt`
-- `artifacts/prune/pocketdvdnet_recipe.json`
-- `artifacts/prune/summary.json`
-
-Stage 2 writes:
-
-- `artifacts/teacher/latest.pt`
-- `artifacts/teacher/best.pt`
-- `artifacts/teacher/summary.json`
-
-Stage 3 writes:
-
-- `artifacts/distill/latest.pt`
-- `artifacts/distill/best.pt`
-- `artifacts/distill/summary.json`
-
-Stage 4 writes:
-
-- `artifacts/eval/metrics.json`
-
-## Notes
-
-- `PocketDVDNet.forward(x)` is the final student interface. The student does not accept an explicit noise map.
-- `FastDVDNet` is kept only as the pruning source model.
-- `Shift-Net` is external and pinned through `scripts/bootstrap.py`; the old submodule flow is not used.
-- stage 2 now defaults to retraining the Shift-Net teacher from scratch.
-- `configs/paper/pocketdvdnet_recipe.json` is the committed published student recipe for optional checkpoint evaluation and resume paths.
-- The recipe artifact produced in stage 1 is the contract between pruning and distillation.
+GPL-3.0 (see `LICENSE`) — the model and data pipeline derive from [FastDVDNet](https://github.com/m-tassano/fastdvdnet) (GPL-3.0). The teacher architecture is [Shift-Net](https://github.com/dasongli1/Shift-Net), pulled as a pinned external checkout by `scripts/bootstrap.py`. The noise model follows Lin et al.'s physics-informed multi-component formulation.
