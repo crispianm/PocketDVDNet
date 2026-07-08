@@ -179,18 +179,10 @@ class DVDDataset(Dataset):
             self.A_rot270_flipud,
         ]
 
-        self.w_aug = [  # Original weights
-            32,
-            12,
-            12,
-            12,
-            12,
-            12,
-            12,
-            12,
-        ]
-        # Index for the noise operation (A_add_csnt) in self.albumentations_aug_ops
-        self.noise_op_idx = 8
+        # Original augmentation weights (1/4 chance of no-op). The original
+        # training code listed a ninth "add constant noise" op but never
+        # included it in the op list, so it never ran; it is omitted here.
+        self.w_aug = [32, 12, 12, 12, 12, 12, 12, 12]
 
     def __len__(self):
         return len(self.image_paths_sequences)
@@ -254,29 +246,22 @@ class DVDDataset(Dataset):
             )[0]
             chosen_op_pipeline = self.albumentations_aug_ops[chosen_op_idx]
 
-            if chosen_op_idx == self.noise_op_idx:  # Noise augmentation (A_add_csnt)
-                # Apply noise independently to each frame
-                transformed_frames_np = [
-                    chosen_op_pipeline(image=frame_np)["image"] for frame_np in frames_to_augment_np
-                ]
-            else:  # Geometric or DoNothing augmentation, apply consistently across frames
-                # chosen_op_pipeline is an A.Compose object. Its .transforms is the list of actual ops.
-                # This handles A_do_nothing correctly as its .transforms is empty.
-                if not chosen_op_pipeline.transforms:  # Empty list of transforms means A_do_nothing
-                    transformed_frames_np = frames_to_augment_np
-                else:
-                    replay_pipeline = A.ReplayCompose(chosen_op_pipeline.transforms)
+            # Geometric or DoNothing augmentation, applied consistently across frames.
+            # An empty transform list means A_do_nothing.
+            if not chosen_op_pipeline.transforms:
+                transformed_frames_np = frames_to_augment_np
+            else:
+                replay_pipeline = A.ReplayCompose(chosen_op_pipeline.transforms)
 
-                    # Apply to first frame
-                    data = replay_pipeline(image=frames_to_augment_np[0])
-                    transformed_frames_np = [data["image"]]
-                    # Replay for subsequent frames
-                    for i in range(1, len(frames_to_augment_np)):
-                        transformed_frames_np.append(
-                            A.ReplayCompose.replay(data["replay"], image=frames_to_augment_np[i])[
-                                "image"
-                            ]
-                        )
+                # Apply to first frame, replay identically for the rest
+                data = replay_pipeline(image=frames_to_augment_np[0])
+                transformed_frames_np = [data["image"]]
+                for i in range(1, len(frames_to_augment_np)):
+                    transformed_frames_np.append(
+                        A.ReplayCompose.replay(data["replay"], image=frames_to_augment_np[i])[
+                            "image"
+                        ]
+                    )
 
             # Convert augmented NumPy frames (list of HWC) back to (F, C, H, W) tensor
             # Ensure data type consistency (albumentations should keep float32 if input is float32)

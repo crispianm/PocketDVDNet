@@ -73,7 +73,7 @@ def run(config: dict) -> None:
     scheduler = create_scheduler(optimizer, config["scheduler"])
     criterion = CharbonnierLoss(reduction="mean")
     scaler = create_grad_scaler(device)
-    train_noise_model = NoiseModel(k
+    train_noise_model = NoiseModel(
         config["noise_csv"], seed=None, num_frames=config.get("sequence_length", 5)
     )
     best_psnr = float("-inf")

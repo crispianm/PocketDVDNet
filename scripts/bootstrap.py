@@ -32,6 +32,14 @@ def ensure_shift_net_clone(target_dir: Path) -> None:
     run_command("git", "-C", str(target_dir), "checkout", SHIFT_NET_COMMIT)
 
 
+def _stage_for_config(config_path: Path) -> str:
+    stem = config_path.stem
+    for stage in ("prune", "teacher", "distill", "eval", "finetune"):
+        if stem == stage or stem.startswith(f"{stage}_"):
+            return "distill" if stage == "finetune" else stage
+    return stem
+
+
 def validate_configs(config_paths: list[Path]) -> None:
     for config_path in config_paths:
         try:
@@ -41,7 +49,7 @@ def validate_configs(config_paths: list[Path]) -> None:
             continue
 
         try:
-            required_inputs = collect_required_inputs(config, stage=config_path.stem)
+            required_inputs = collect_required_inputs(config, stage=_stage_for_config(config_path))
             missing = [item for item in required_inputs.items() if not Path(item[1]).exists()]
             if missing:
                 missing_lines = ", ".join(f"{label}={path}" for label, path in missing)
