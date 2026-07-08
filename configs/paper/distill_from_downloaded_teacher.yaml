@@ -4,6 +4,8 @@ sequence_length: 5
 trainset_dir: "${DATA_ROOT}/train"
 valset_dir: "${DATA_ROOT}/DAVIS_val"
 noise_csv: "dataloaders/predicted_labels.csv"
+# The published checkpoint was distilled with the uniform-sampled noise model.
+noise_protocol: legacy_uniform
 external_shift_net_dir: "external/Shift-Net"
 teacher_arch: gshift_denoise1
 teacher_checkpoint: "checkpoints/shift-net_retrained.pth"

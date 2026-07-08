@@ -3,10 +3,40 @@ from __future__ import annotations
 import argparse
 
 
+def _build_noise_model(config: dict, seed: int | None, num_frames: int):
+    """Return the training noise model selected by `noise_protocol`.
+
+    The published paper checkpoint was distilled with the uniform-sampled
+    noise model (`legacy_uniform`); `csv_realistic` samples parameter rows
+    from the predicted-labels CSV instead.
+    """
+    from dataloaders.noise import LegacyUniformNoiseModel, NoiseModel
+
+    protocol = config.get("noise_protocol", "legacy_uniform")
+    if protocol == "legacy_uniform":
+        return LegacyUniformNoiseModel(seed=seed, num_frames=num_frames)
+    if protocol == "csv_realistic":
+        return NoiseModel(config["noise_csv"], seed=seed, num_frames=num_frames)
+    raise ValueError(f"Unsupported noise_protocol: {protocol}")
+
+
+def _teacher_noise_map(config: dict, noise_payload, num_frames: int):
+    """Convert a noise model's second return value into a Shift-Net noise map.
+
+    `legacy_uniform` already returns a constant effective-std map shaped
+    [B, F, 1, H, W] (what the original distillation fed the teacher);
+    `csv_realistic` returns the raw added noise, which is reduced to a
+    per-pixel magnitude map.
+    """
+    from .runtime import added_noise_to_teacher_map
+
+    if config.get("noise_protocol", "legacy_uniform") == "legacy_uniform":
+        return noise_payload
+    return added_noise_to_teacher_map(noise_payload, num_frames=num_frames)
+
+
 def _validate(model, val_loader, config: dict, device, sequence_length: int) -> float:
     import torch
-
-    from dataloaders.noise import NoiseModel
 
     from .inference import denoise_sequence
     from .runtime import batch_psnr, pack_frames, unpack_packed_frames
@@ -16,8 +46,8 @@ def _validate(model, val_loader, config: dict, device, sequence_length: int) -> 
     with torch.no_grad():
         for sequence_index, sequence in enumerate(val_loader):
             clean_sequence = sequence.squeeze(0).to(device)
-            noise_model = NoiseModel(
-                config["noise_csv"],
+            noise_model = _build_noise_model(
+                config,
                 seed=config.get("noise_seed", 1) + sequence_index,
                 num_frames=clean_sequence.shape[0],
             )
@@ -36,15 +66,13 @@ def run(config: dict) -> None:
     import torch
     from tqdm.auto import tqdm
 
-    from dataloaders.noise import NoiseModel
-    from models import PocketDVDNet, ShiftNetTeacher
+    from models import PocketDVDNet, ShiftNetTeacher, load_pocketdvdnet_checkpoint
 
     from .artifacts import load_recipe
     from .config import dump_json
     from .data import build_train_prefetcher, build_val_loader
     from .losses import CharbonnierLoss
     from .runtime import (
-        added_noise_to_teacher_map,
         create_grad_scaler,
         select_device,
         set_random_seed,
@@ -61,6 +89,9 @@ def run(config: dict) -> None:
 
     recipe = load_recipe(config["recipe_path"])
     student = PocketDVDNet.from_recipe(recipe).to(device)
+    student_init = config.get("student_init")
+    if student_init:
+        load_pocketdvdnet_checkpoint(student, student_init, map_location=device)
     teacher = ShiftNetTeacher(
         shift_net_dir=config["external_shift_net_dir"],
         arch=config.get("teacher_arch", "gshift_denoise1"),
@@ -76,8 +107,8 @@ def run(config: dict) -> None:
     scheduler = create_scheduler(optimizer, config["scheduler"])
     criterion = CharbonnierLoss(reduction="mean")
     scaler = create_grad_scaler(device)
-    train_noise_model = NoiseModel(
-        config["noise_csv"], seed=None, num_frames=config.get("sequence_length", 5)
+    train_noise_model = _build_noise_model(
+        config, seed=None, num_frames=config.get("sequence_length", 5)
     )
     best_psnr = float("-inf")
     alpha = config.get("distill_alpha", 0.5)
@@ -94,12 +125,12 @@ def run(config: dict) -> None:
             clean_packed, gt_center = batch
             clean_packed = clean_packed.to(device)
             gt_center = gt_center.to(device)
-            noisy_packed, added_noise = train_noise_model(clean_packed)
+            noisy_packed, noise_payload = train_noise_model(clean_packed)
             noisy_sequence = unpack_packed_frames(
                 noisy_packed, num_frames=config.get("sequence_length", 5)
             )
-            teacher_noise_map = added_noise_to_teacher_map(
-                added_noise, num_frames=config.get("sequence_length", 5)
+            teacher_noise_map = _teacher_noise_map(
+                config, noise_payload, num_frames=config.get("sequence_length", 5)
             )
 
             optimizer.zero_grad(set_to_none=True)

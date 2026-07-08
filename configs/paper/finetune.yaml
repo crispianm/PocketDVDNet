@@ -1,0 +1,32 @@
+seed: 1
+device: auto
+sequence_length: 5
+trainset_dir: "${DATA_ROOT}/train"
+valset_dir: "${DATA_ROOT}/DAVIS_val"
+external_shift_net_dir: "external/Shift-Net"
+teacher_arch: gshift_denoise1
+teacher_checkpoint: "checkpoints/shift-net_retrained.pth"
+recipe_path: "configs/paper/pocketdvdnet_recipe.json"
+# Fine-tune the published checkpoint with the repaired distillation pipeline
+# (temporally aligned validation, paper noise protocol).
+student_init: "checkpoints/pocketdvdnet.pt"
+output_dir: "artifacts/finetune"
+
+noise_protocol: legacy_uniform
+batch_size: 16
+patch_size: 160
+iterations: 10000
+num_workers: 8
+num_prefetch_queue: 8
+val_sequence_length: 25
+val_interval: 500
+scheduler_step_interval: 1000
+noise_seed: 1
+
+lr: 0.0001
+distill_alpha: 0.5
+
+scheduler:
+  name: StepLR
+  step_size: 3
+  gamma: 0.6

@@ -45,14 +45,16 @@ def collect_required_inputs(config: dict, stage: str) -> dict[str, str]:
         return required
 
     if stage == "distill":
-        return {
+        required = {
             "training dataset": config["trainset_dir"],
             "validation dataset": config["valset_dir"],
-            "noise parameter csv": config["noise_csv"],
             "external Shift-Net checkout": config["external_shift_net_dir"],
             "teacher checkpoint": config["teacher_checkpoint"],
             "PocketDVDNet recipe": config["recipe_path"],
         }
+        if config.get("noise_protocol", "legacy_uniform") == "csv_realistic":
+            required["noise parameter csv"] = config["noise_csv"]
+        return required
 
     if stage == "eval":
         required = {
