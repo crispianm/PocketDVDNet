@@ -21,9 +21,18 @@ def set_random_seed(seed: int) -> None:
         torch.cuda.manual_seed_all(seed)
 
 
+def mps_is_available() -> bool:
+    mps_backend = getattr(torch.backends, "mps", None)
+    return bool(mps_backend and mps_backend.is_available())
+
+
 def select_device(requested: str | None = None) -> torch.device:
     if requested is None or requested == "auto":
-        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        if torch.cuda.is_available():
+            return torch.device("cuda")
+        if mps_is_available():
+            return torch.device("mps")
+        return torch.device("cpu")
     return torch.device(requested)
 
 

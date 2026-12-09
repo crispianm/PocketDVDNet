@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import sys
 from pathlib import Path
 
 import torch
@@ -21,6 +22,10 @@ class ShiftNetTeacher(nn.Module):
             raise FileNotFoundError(
                 f"Shift-Net was not found at {self.shift_net_dir}. Run scripts/bootstrap.py first."
             )
+
+        shift_net_root = str(self.shift_net_dir.resolve())
+        if shift_net_root not in sys.path:
+            sys.path.insert(0, shift_net_root)
 
         arch_path = self.shift_net_dir / "basicsr" / "models" / "archs" / f"{self.arch}.py"
         if not arch_path.exists():

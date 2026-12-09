@@ -56,8 +56,11 @@ def main() -> None:
     )
     parser.add_argument("--skip-sync", action="store_true", help="Skip `uv sync`.")
     parser.add_argument(
-        "--skip-shiftnet-install", action="store_true", help="Skip installing external Shift-Net."
+        "--install-shiftnet-package",
+        action="store_true",
+        help="Install external Shift-Net into the uv environment. Not required for this repo.",
     )
+    parser.add_argument("--skip-shiftnet-install", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
 
     repo_root = Path(__file__).resolve().parents[1]
@@ -71,16 +74,31 @@ def main() -> None:
 
     ensure_shift_net_clone(DEFAULT_EXTERNAL_SHIFT_NET_DIR)
 
-    if not args.skip_shiftnet_install:
-        run_command(
-            "uv",
-            "pip",
-            "install",
-            "--python",
-            sys.executable,
-            "-e",
-            str(DEFAULT_EXTERNAL_SHIFT_NET_DIR),
-            cwd=repo_root,
+    install_shiftnet_package = args.install_shiftnet_package and not args.skip_shiftnet_install
+    if install_shiftnet_package:
+        try:
+            run_command(
+                "uv",
+                "pip",
+                "install",
+                "--python",
+                sys.executable,
+                "-e",
+                str(DEFAULT_EXTERNAL_SHIFT_NET_DIR),
+                cwd=repo_root,
+            )
+        except subprocess.CalledProcessError as exc:
+            print(
+                "[bootstrap] warning: editable Shift-Net install failed; continuing with the "
+                "pinned checkout only because this repo loads Shift-Net directly from "
+                "external/Shift-Net."
+            )
+            print(f"[bootstrap] warning: legacy package install command exited with status {exc.returncode}")
+    else:
+        print(
+            "[bootstrap] info: skipping editable Shift-Net install; this repo loads the pinned "
+            "checkout directly from external/Shift-Net. Pass --install-shiftnet-package if you "
+            "need the legacy package import available in the uv environment."
         )
 
     validate_configs(sorted((repo_root / "configs" / "paper").glob("*.yaml")))

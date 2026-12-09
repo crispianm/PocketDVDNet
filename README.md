@@ -21,9 +21,17 @@ What bootstrap does:
 
 - runs `uv sync`
 - clones a pinned `Shift-Net` commit into `external/Shift-Net`
-- installs that external dependency into the same environment
+- skips the optional editable `Shift-Net` package install by default because this repo loads the pinned checkout directly
 - checks the paper configs for unresolved paths
 - warns early if required datasets or prior-stage artifacts are missing
+
+If you specifically need the vendored `Shift-Net` package installed into the `uv` environment, run:
+
+```bash
+uv run python scripts/bootstrap.py --install-shiftnet-package
+```
+
+On Apple Silicon/macOS, `device: auto` now selects `mps` when available. If a specific training or inference op is unsupported on MPS in your local PyTorch build, rerun with `--device cpu`.
 
 Set `DATA_ROOT` before running the stages:
 

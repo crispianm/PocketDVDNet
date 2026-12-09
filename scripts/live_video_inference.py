@@ -132,7 +132,10 @@ class LatestFrameCapture:
         if isinstance(source, str) and str(source).startswith("/dev/video"):
             self.capture = cv2.VideoCapture(source, cv2.CAP_V4L2)
         elif isinstance(source, int):
-            self.capture = cv2.VideoCapture(source, cv2.CAP_V4L2)
+            if sys.platform.startswith("linux"):
+                self.capture = cv2.VideoCapture(source, cv2.CAP_V4L2)
+            else:
+                self.capture = cv2.VideoCapture(source)
         else:
             self.capture = cv2.VideoCapture(source)
 
@@ -312,6 +315,8 @@ def run(args: argparse.Namespace) -> None:
                 output_rgb = infer_frame(model, buffer, device, dtype)
             if device.type == "cuda":
                 torch.cuda.synchronize()
+            elif device.type == "mps" and hasattr(torch, "mps") and hasattr(torch.mps, "synchronize"):
+                torch.mps.synchronize()
             infer_seconds = time.perf_counter() - start
 
             output_bgr = tensor_to_bgr_uint8(output_rgb)
